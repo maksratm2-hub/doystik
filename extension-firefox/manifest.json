@@ -1,0 +1,52 @@
+{
+  "manifest_version": 2,
+  "name": "Телефон-джойстик",
+  "version": "1.0.0",
+  "description": "Управляй браузером, наклоняя телефон",
+  "icons": {
+    "48": "icon48.png",
+    "128": "icon128.png"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "<all_urls>"
+      ],
+      "js": [
+        "content.js"
+      ],
+      "all_frames": true,
+      "run_at": "document_idle"
+    }
+  ],
+  "permissions": [
+    "tabs",
+    "scripting",
+    "storage",
+    "sessions",
+    "<all_urls>"
+  ],
+  "background": {
+    "scripts": [
+      "config.js",
+      "peerjs.min.js",
+      "hub.js",
+      "background.js"
+    ],
+    "persistent": true
+  },
+  "browser_action": {
+    "default_popup": "popup.html"
+  },
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "phone-joystick@maksratm2-hub",
+      "strict_min_version": "115.0",
+      "data_collection_permissions": {
+        "required": [
+          "none"
+        ]
+      }
+    }
+  }
+}

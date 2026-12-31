@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#14161c">
+<title>Пульт</title>
+<style>
+:root{--bg:#14161c;--card:#20242e;--line:#343a48;--text:#f1f3f7;--dim:#a2aabb;--acc:#ffb43a}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{height:100%;margin:0;overflow:hidden;overscroll-behavior:none}
+body{background:var(--bg);color:var(--text);font:16px/1.35 -apple-system,system-ui,sans-serif;
+ -webkit-user-select:none;user-select:none;-webkit-touch-callout:none;display:flex;flex-direction:column;gap:12px;
+ padding:calc(12px + env(safe-area-inset-top)) 16px calc(14px + env(safe-area-inset-bottom))}
+button{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:14px;min-height:50px;padding:0 10px;touch-action:manipulation}
+button:active{background:var(--line)}
+[hidden]{display:none!important}
+header{display:flex;align-items:center;gap:10px;min-height:44px}
+#dot{width:10px;height:10px;border-radius:50%;background:#e2574c;flex:none}
+#dot.on{background:#4fc77b}
+#info{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#gear{min-height:44px;color:var(--dim)}
+.seg{display:grid;grid-template-columns:1fr 1fr;background:var(--card);border-radius:14px;padding:4px}
+.seg button{border:0;background:none;min-height:44px;color:var(--dim);border-radius:11px}
+.seg button[aria-pressed=true]{background:var(--acc);color:#1b1405;font-weight:650}
+main{flex:1;min-height:0;display:grid;place-items:center}
+#pad{position:relative;width:min(76vw,44vh);aspect-ratio:1;border-radius:50%;background:var(--card);border:3px solid var(--line);
+ display:grid;place-items:center;text-align:center;touch-action:none;transition:border-color .15s}
+#pad.held{border-color:var(--acc)}
+#ball{position:absolute;left:50%;top:50%;width:54px;height:54px;margin:-27px;border-radius:50%;background:var(--acc);opacity:0}
+#pad.held #ball{opacity:1}
+#label{padding:0 34px;color:var(--dim);pointer-events:none}
+#pad.held #label{opacity:0}
+#hint{color:var(--dim);font-size:14px;text-align:center;min-height:57px;margin:0;white-space:pre-line}
+.row{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+#start{position:fixed;inset:0;background:var(--bg);display:flex;flex-direction:column;justify-content:center;gap:16px;padding:28px;z-index:5}
+#start h1{margin:0;font-size:30px}#start p{margin:0;color:var(--dim)}
+#go{background:var(--acc);color:#1b1405;border:0;font-weight:650;min-height:58px}
+#set{background:var(--card);border-radius:14px;padding:14px;display:grid;gap:12px}
+#set label{display:flex;justify-content:space-between;align-items:center;gap:12px}
+#set input[type=checkbox]{width:24px;height:24px;accent-color:var(--acc)}
+#set input[type=range]{flex:1;max-width:55%;accent-color:var(--acc)}
+</style>
+</head>
+<body>
+<div id="start">
+  <h1>Телефон-джойстик</h1>
+  <p id="startText">Нажми кнопку и разреши доступ к датчикам движения. Без них сработают только кнопки.</p>
+  <button id="go">Подключить</button>
+</div>
+<header><span id="dot"></span><span id="info" role="status">Не подключено</span><button id="gear">Настройки</button></header>
+<div id="set" hidden>
+  <label>Сила взмаха <input id="thr" type="range" min="7" max="26" step="1"></label>
+  <label>Перевернуть наклон <input id="invTilt" type="checkbox"></label>
+  <label>Поменять лево и право <input id="invSide" type="checkbox"></label>
+  <label>Закрывать вкладки взмахом <input id="canClose" type="checkbox"></label>
+</div>
+<div class="seg"><button id="mB" aria-pressed="true">Браузер</button><button id="mV" aria-pressed="false">Видео</button></div>
+<main><div id="pad"><div id="label">Зажми и двигай телефоном</div><div id="ball"></div></div></main>
+<p id="hint"></p>
+<div class="row" id="rowB">
+  <button data-a="prev">← Вкладка</button><button data-a="restore">Вернуть</button><button data-a="next">Вкладка →</button>
+  <button data-a="back">Назад</button><button data-a="random">Случайное</button><button data-a="top">Наверх</button>
+</div>
+<div class="row" id="rowV" hidden>
+  <button data-a="seekback">−10 с</button><button data-a="playpause">Пауза</button><button data-a="seekfwd">+10 с</button>
+  <button data-a="mute">Звук</button><button data-a="random">Случайное</button><button data-a="fullscreen">Весь экран</button>
+</div>
+<script src="config.js"></script>
+<script src="peerjs.min.js"></script>
+<script src="gestures.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const hostId = location.hash.slice(1);
+let peer, conn, lastPong = 0, retry, started = false, sensors = false;
+let mode = "browser", held = false, base = null, beta = 0, gamma = 0, downAt = 0, moved = false, lastSent = 0, wake;
+
+// ---- настройки ----
+const defaults = { thr: 14, invTilt: false, invSide: false, canClose: true };
+let cfg = { ...defaults };
+try { cfg = { ...defaults, ...JSON.parse(localStorage.getItem("pult") || "{}") }; } catch {}
+const g = new Pult.Gestures(onGesture);
+function applyCfg() {
+  g.threshold = cfg.thr;
+  $("thr").value = cfg.thr;
+  for (const k of ["invTilt", "invSide", "canClose"]) $(k).checked = cfg[k];
+  try { localStorage.setItem("pult", JSON.stringify(cfg)); } catch {}
+}
+$("thr").oninput = e => { cfg.thr = +e.target.value; applyCfg(); };
+for (const k of ["invTilt", "invSide", "canClose"]) $(k).onchange = e => { cfg[k] = e.target.checked; applyCfg(); hints(); };
+$("gear").onclick = () => { $("set").hidden = !$("set").hidden; };
+applyCfg();
+
+function hints() {
+  $("hint").textContent = !sensors && started
+    ? "Датчики недоступны, работают только кнопки.\nПерезагрузи страницу и нажми «Разрешить»."
+    : mode === "browser"
+    ? "Наклон: листать. Взмах вбок: вкладки.\n" + (cfg.canClose ? "Резко вниз: закрыть вкладку.\n" : "") + "Потрясти: случайное видео."
+    : "Наклон: громкость. Взмах вбок: ±10 секунд.\nКороткое касание: пауза.\nПотрясти: случайное видео.";
+}
+function setMode(m) {
+  mode = m;
+  $("mB").setAttribute("aria-pressed", m === "browser");
+  $("mV").setAttribute("aria-pressed", m === "video");
+  $("rowB").hidden = m !== "browser";
+  $("rowV").hidden = m === "browser";
+  hints();
+}
+$("mB").onclick = () => setMode("browser");
+$("mV").onclick = () => setMode("video");
+hints();
+
+// ---- связь ----
+function status(on, text) { $("dot").classList.toggle("on", on); $("info").textContent = text; }
+function send(m) { if (conn && conn.open) conn.send(m); }
+function again(ms = 2000) { clearTimeout(retry); retry = setTimeout(connect, ms); }
+function connect() {
+  clearTimeout(retry);
+  if (peer) { const old = peer; peer = null; conn = null; old.destroy(); }
+  status(false, "Подключаюсь…");
+  const p = peer = new Peer(globalThis.PULT_BROKER || {});
+  // Не соединились за 12 секунд — пробуем заново
+  retry = setTimeout(connect, 12000);
+  p.on("open", () => {
+    if (p !== peer) return;
+    const c = conn = p.connect(hostId, { serialization: "json", reliable: true });
+    c.on("open", () => { clearTimeout(retry); lastPong = Date.now(); status(true, "Подключено"); });
+    c.on("data", d => {
+      if (d.t === "pong") lastPong = Date.now();
+      if (d.t === "info") status(true, String(d.text));
+      if (d.t === "bye") { clearTimeout(retry); peer = null; p.destroy(); status(false, "Подключён другой телефон"); }
+    });
+    c.on("close", () => { if (p === peer) { status(false, "Связь пропала"); again(); } });
+  });
+  p.on("error", e => {
+    if (p !== peer) return;
+    status(false, e.type === "peer-unavailable" ? "Комп не отвечает: включи пульт в расширении" : "Нет связи, пробую ещё");
+    again(3000);
+  });
+}
+setInterval(() => {
+  if (!conn || !conn.open) return;
+  if (Date.now() - lastPong > 7000) return connect();
+  send({ t: "ping" });
+}, 2000);
+
+async function lockScreen() { try { wake = await navigator.wakeLock.request("screen"); } catch {} }
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) return release();
+  if (!started) return;
+  lockScreen();
+  if (peer && (!conn || !conn.open || Date.now() - lastPong > 4000)) connect();
+});
+
+if (!hostId) { $("startText").textContent = "Открой расширение на компе и отсканируй QR-код оттуда."; $("go").hidden = true; }
+// Отсканировали новый код в той же вкладке
+addEventListener("hashchange", () => location.reload());
+$("go").onclick = async () => {
+  // iOS спрашивает разрешение только прямо из нажатия
+  const ask = [globalThis.DeviceMotionEvent, globalThis.DeviceOrientationEvent]
+    .filter(E => E && typeof E.requestPermission === "function").map(E => E.requestPermission());
+  try { await Promise.all(ask); } catch {}
+  addEventListener("deviceorientation", onOrient);
+  addEventListener("devicemotion", onMotion);
+  started = true;
+  $("start").hidden = true;
+  lockScreen();
+  connect();
+  setTimeout(hints, 1500);
+};
+
+// ---- датчики ----
+function onOrient(e) {
+  if (e.beta == null) return;
+  if (!sensors) { sensors = true; hints(); }
+  beta = e.beta; gamma = e.gamma;
+  if (!held) return;
+  if (base == null) base = beta;
+  let v = g.busy ? 0 : Pult.tiltValue(beta, base);
+  if (cfg.invTilt) v = -v;
+  if (v) moved = true;
+  $("ball").style.transform = `translateY(${-v * 90}px)`;
+  const now = performance.now();
+  if (now - lastSent < 45) return;
+  lastSent = now;
+  // дальний край вниз (beta меньше) = листаем вниз / тише
+  send({ t: "tilt", k: mode === "browser" ? "scroll" : "volume", v: mode === "browser" ? -v : v });
+}
+function onMotion(e) {
+  const a = e.acceleration, b = e.accelerationIncludingGravity;
+  if (!a || !b || a.x == null || b.x == null) return;
+  g.motion(a, b, beta, gamma, held, performance.now());
+}
+function onGesture(name) {
+  moved = true;
+  if (cfg.invSide) name = { left: "right", right: "left" }[name] || name;
+  if (name === "down" && (mode !== "browser" || !cfg.canClose)) return;
+  const a = (mode === "browser"
+    ? { left: "prev", right: "next", down: "close", shake: "random" }
+    : { left: "seekback", right: "seekfwd", shake: "random" })[name];
+  if (a) act(a);
+}
+function act(a) { send({ t: "act", a }); }
+
+// ---- касания ----
+const pad = $("pad");
+pad.addEventListener("pointerdown", e => {
+  pad.setPointerCapture(e.pointerId);
+  held = true; base = null; moved = false; downAt = performance.now();
+  pad.classList.add("held");
+});
+function release() {
+  if (!held) return;
+  held = false;
+  pad.classList.remove("held");
+  $("ball").style.transform = "";
+  send({ t: "tilt", k: "scroll", v: 0 });
+}
+pad.addEventListener("pointerup", () => {
+  const tap = held && !moved && !g.busy && performance.now() - downAt < 250;
+  release();
+  if (tap && mode === "video") act("playpause");
+});
+pad.addEventListener("pointercancel", release);
+document.addEventListener("contextmenu", e => e.preventDefault());
+document.querySelectorAll("[data-a]").forEach(b => b.onclick = () => act(b.dataset.a));
+</script>
+</body>
+</html>
