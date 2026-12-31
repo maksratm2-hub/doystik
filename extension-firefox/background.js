@@ -1,8 +1,6 @@
 const api = globalThis.browser ?? chrome;
 const isChrome = !!globalThis.chrome?.offscreen;
 const PAGE = "https://maksratm2-hub.github.io/doystik/";
-const WORDS = ["cats", "space", "synthwave", "retro games", "street food", "drift", "speedrun", "lego", "deep sea",
-  "arduino", "parkour", "abandoned places", "stand up", "magic tricks", "tokyo walk", "drum solo", "robots", "volcano"];
 
 // ---- включение ----
 async function settings() {
@@ -58,22 +56,35 @@ async function toTab(tabId, msg) {
     return await api.tabs.sendMessage(tabId, msg);
   } catch { return null; } // служебная страница
 }
-const sleep = ms => new Promise(r => setTimeout(r, ms));
 const name = t => t.title || t.url || "Вкладка";
-const MEDIA = { playpause: "Пауза / пуск", seekback: "−10 секунд", seekfwd: "+10 секунд", mute: "Звук вкл / выкл" };
+const MEDIA = new Set(["playpause", "seekback", "seekfwd", "mute", "volup", "voldown"]);
+const YT = /^https:\/\/(www|m)\.youtube\.com\//;
+let before = "maximized"; // каким было окно до полного экрана
+
+async function setFull(tab, on) {
+  const w = await api.windows.get(tab.windowId);
+  if (on === (w.state === "fullscreen")) return;
+  if (on) before = w.state === "minimized" ? "maximized" : w.state;
+  await api.windows.update(w.id, { state: on ? "fullscreen" : before });
+}
+async function open(tab, url) {
+  await setFull(tab, false);
+  await api.tabs.update(tab.id, { url });
+}
 
 globalThis.handlePhone = async function (m) {
   const tab = await activeTab();
   if (!tab) return "Нет открытого окна";
-  if (m.t === "hello") { toTab(tab.id, { toast: "Телефон подключён" }); return name(tab); }
-  if (m.t === "tilt") { await toTab(tab.id, { tilt: m.v, k: m.k }); return; }
+  if (m.t === "hello") { toTab(tab.id, { toast: "Пульт подключён" }); return name(tab); }
   if (m.t !== "act") return;
 
-  if (MEDIA[m.a]) {
+  if (MEDIA.has(m.a)) {
     const r = await toTab(tab.id, { media: m.a });
-    return r?.text || "Видео на странице не нашлось";
+    return r?.text || "На странице нет видео";
   }
   switch (m.a) {
+    case "up": case "down": case "left": case "right": case "ok":
+      return (await toTab(tab.id, { a: m.a })) ? undefined : "На этой странице стрелки не работают";
     case "next": case "prev": {
       const tabs = await api.tabs.query({ windowId: tab.windowId });
       tabs.sort((a, b) => a.index - b.index);
@@ -82,47 +93,25 @@ globalThis.handlePhone = async function (m) {
       await api.tabs.update(to.id, { active: true });
       return name(to);
     }
-    case "close": {
-      const tabs = await api.tabs.query({ windowId: tab.windowId });
-      if (tab.pinned) return "Закреплённую не закрываю";
-      if (tabs.length < 2) return "Последнюю вкладку не закрываю";
-      await api.tabs.remove(tab.id);
-      return "Закрыто: " + name(tab);
-    }
-    case "restore": {
-      const last = (await api.sessions.getRecentlyClosed({ maxResults: 5 })).find(s => s.tab);
-      if (!last) return "Возвращать нечего";
-      await api.sessions.restore(last.tab.sessionId);
-      return "Вернул: " + name(last.tab);
-    }
-    case "back":
+    case "back": { // сначала выходим из полного экрана, потом листаем историю
+      const w = await api.windows.get(tab.windowId);
+      const r = await toTab(tab.id, { unbig: 1 });
+      if (r?.was || w.state === "fullscreen") { await setFull(tab, false); return name(tab); }
       try { await api.tabs.goBack(tab.id); return "Назад"; } catch { return "Назад некуда"; }
-    case "top": await toTab(tab.id, { top: 1 }); return "Наверх";
+    }
     case "fullscreen": {
       const w = await api.windows.get(tab.windowId);
-      await api.windows.update(w.id, { state: w.state === "fullscreen" ? "maximized" : "fullscreen" });
-      return "Весь экран";
+      const full = w.state === "fullscreen";
+      const r = await toTab(tab.id, full ? { unbig: 1 } : { big: 1 });
+      await setFull(tab, !full);
+      return full ? "Обычный экран" : r?.on ? "Видео на весь экран" : "Браузер на весь экран";
     }
-    case "random": return randomVideo(tab);
+    case "youtube": await open(tab, "https://www.youtube.com/"); return "YouTube";
+    case "search": {
+      const q = String(m.q || "").trim();
+      if (!q) return;
+      await open(tab, (YT.test(tab.url || "") ? "https://www.youtube.com/results?search_query=" : "https://www.google.com/search?q=") + encodeURIComponent(q));
+      return "Ищу: " + q;
+    }
   }
 };
-
-let randomBusy = false;
-async function randomVideo(tab) {
-  if (randomBusy) return "Уже ищу…";
-  randomBusy = true;
-  try {
-    let id = tab.id;
-    const onYT = /^https:\/\/(www|m)\.youtube\.com\//.test(tab.url || "");
-    let r = onYT ? await toTab(id, { pick: 1 }) : null;
-    if (!r?.url) {
-      const url = "https://www.youtube.com/results?search_query=" + encodeURIComponent(WORDS[Math.floor(Math.random() * WORDS.length)]);
-      if (onYT) await api.tabs.update(id, { url });
-      else id = (await api.tabs.create({ url })).id;
-      for (let i = 0; i < 24 && !r?.url; i++) { await sleep(500); r = await toTab(id, { pick: 1 }); }
-    }
-    if (!r?.url) return "YouTube не отдал видео";
-    await api.tabs.update(id, { url: r.url });
-    return "Случайное: " + (r.title || "видео");
-  } finally { randomBusy = false; }
-}

@@ -1,8 +1,8 @@
 {
   "manifest_version": 2,
-  "name": "Телефон-джойстик",
-  "version": "1.0.0",
-  "description": "Управляй браузером, наклоняя телефон",
+  "name": "Пульт для браузера",
+  "version": "2.0.0",
+  "description": "Телефон как пульт от телевизора",
   "icons": {
     "48": "icon48.png",
     "128": "icon128.png"
@@ -23,7 +23,6 @@
     "tabs",
     "scripting",
     "storage",
-    "sessions",
     "<all_urls>"
   ],
   "background": {

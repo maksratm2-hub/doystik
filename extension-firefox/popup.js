@@ -27,7 +27,7 @@ $("copy").onclick = async () => { await navigator.clipboard.writeText(link); $("
 $("page").onchange = async e => {
   let u;
   try { u = new URL(e.target.value.trim()); } catch { return; }
-  if (u.protocol !== "https:") { $("state").textContent = "Нужен адрес на https, иначе iPhone не даст датчики"; return; }
+  if (u.protocol !== "https:") { $("state").textContent = "Нужен адрес на https"; return; }
   u.hash = "";
   await api.storage.local.set({ page: u.href });
   draw(await bg({ cmd: "get" }));

@@ -55,10 +55,7 @@ const Hub = {
       if (c !== this.conn || !d) return;
       this.seen = Date.now();
       if (d.t === "ping") c.send({ t: "pong" });
-      else if (d.t === "tilt") {
-        const v = Math.max(-1, Math.min(1, Number(d.v) || 0));
-        toBackground({ t: "tilt", k: d.k === "volume" ? "volume" : "scroll", v });
-      } else if (d.t === "act") toBackground({ t: "act", a: String(d.a) });
+      else if (d.t === "act") toBackground({ t: "act", a: String(d.a), q: String(d.q || "").slice(0, 200) });
     });
     c.on("close", () => this.drop(c));
   },
